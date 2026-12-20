@@ -1,0 +1,54 @@
+# Préprod de quiypense.org : déploie une branche de Paktiz/charge_mentale_site sur https://preprod.quiypense.org.
+# Lancé à la main (Actions > preprod > Run workflow) ou par Claude via l'API, avec le nom de la branche.
+# Une seule branche visible à la fois : le dernier déploiement gagne. Mode d'emploi : README.md.
+name: preprod
+run-name: "Préprod : ${{ inputs.branche }}"
+on:
+  workflow_dispatch:
+    inputs:
+      branche:
+        description: "Branche de charge_mentale_site à mettre en préprod"
+        required: true
+        default: main
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: preprod
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: https://preprod.quiypense.org/
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: outils-preprod
+      - uses: actions/checkout@v4
+        with:
+          repository: Paktiz/charge_mentale_site
+          ref: ${{ inputs.branche }}
+          path: site
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      # Même assemblage que pages.yml du site : aucun fichier caché, aucun .md, ni tools/ ni i18n/.
+      - name: Assembler le site
+        run: |
+          rsync -a --exclude='.*' --exclude='*.md' --exclude='/tools' --exclude='/i18n' \
+            --exclude='node_modules' --exclude='/_site' site/ _site/
+      - name: Neutraliser (adresses preprod, ni étude, ni n8n, ni GA, noindex)
+        run: python3 outils-preprod/outils/neutraliser.py _site "${{ inputs.branche }}" "$(git -C site rev-parse --short HEAD)"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy1
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - if: steps.deploy1.outcome == 'failure'
+        run: sleep 30
+      - if: steps.deploy1.outcome == 'failure'
+        uses: actions/deploy-pages@v4
