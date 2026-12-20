@@ -46,17 +46,31 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
-      # Pages garde un artefact par version, et deploy-pages prend pour version le commit de CE dépôt : un second
-      # déploiement du même commit resservait le premier (constaté le 20/12/2026, main restait en ligne). Version
-      # propre à chaque lancement.
-      - id: deploy1
-        uses: actions/deploy-pages@v4
-        continue-on-error: true
+      # Pages garde un artefact par version, et actions/deploy-pages prend pour version le commit de CE dépôt (sans
+      # moyen de la changer) : un second déploiement du même commit resservait le premier (constaté le 20/12/2026,
+      # main restait en ligne). On crée donc le déploiement nous-mêmes, avec une version propre à chaque lancement.
+      - name: Publier sur Pages
+        uses: actions/github-script@v7
         env:
-          GITHUB_SHA: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-      - if: steps.deploy1.outcome == 'failure'
-        run: sleep 30
-      - if: steps.deploy1.outcome == 'failure'
-        uses: actions/deploy-pages@v4
-        env:
-          GITHUB_SHA: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}b
+          ARTEFACT: ${{ steps.artefact.outputs.artifact_id }}
+        with:
+          script: |
+            const version = `${context.sha}-${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`;
+            const oidc = await core.getIDToken();
+            const base = { owner: context.repo.owner, repo: context.repo.repo };
+            let dep;
+            for (let essai = 1; !dep; essai++) {
+              try {
+                dep = (await github.request('POST /repos/{owner}/{repo}/pages/deployments',
+                  { ...base, artifact_id: Number(process.env.ARTEFACT), pages_build_version: version, oidc_token: oidc })).data;
+              } catch (e) { if (essai >= 2) throw e; core.warning(`Création refusée (${e.status}), nouvel essai dans 30 s`); await new Promise(r => setTimeout(r, 30000)); }
+            }
+            core.info(`Déploiement ${dep.id}, version ${version}`);
+            for (let i = 0; i < 60; i++) {
+              const { status } = (await github.request('GET /repos/{owner}/{repo}/pages/deployments/{id}', { ...base, id: dep.id })).data;
+              core.info(`Pages : ${status}`);
+              if (status === 'succeed') return;
+              if (/fail|cancel|lost/.test(status)) throw new Error(`Pages : ${status}`);
+              await new Promise(r => setTimeout(r, 5000));
+            }
+            throw new Error('Pages : délai dépassé');
