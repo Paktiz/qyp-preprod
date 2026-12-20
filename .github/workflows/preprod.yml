@@ -11,7 +11,7 @@ on:
         required: true
         default: main
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 concurrency:
@@ -53,9 +53,15 @@ jobs:
         uses: actions/github-script@v7
         env:
           ARTEFACT: ${{ steps.artefact.outputs.artifact_id }}
+          BRANCHE: ${{ inputs.branche }}
         with:
           script: |
-            const version = `${context.sha}-${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`;
+            // Pages n'accepte pour version qu'un commit du dépôt : on en crée un par lancement (même arbre, aucune
+            // branche déplacée), qui n'existe que pour donner à ce déploiement une version qui lui est propre.
+            const base0 = { owner: context.repo.owner, repo: context.repo.repo };
+            const tete = (await github.rest.git.getCommit({ ...base0, commit_sha: context.sha })).data;
+            const version = (await github.rest.git.createCommit({ ...base0, tree: tete.tree.sha, parents: [context.sha],
+              message: `Préprod : ${process.env.BRANCHE} (lancement ${context.runId})` })).data.sha;
             const oidc = await core.getIDToken();
             const base = { owner: context.repo.owner, repo: context.repo.repo };
             let dep;
